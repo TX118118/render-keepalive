@@ -1,0 +1,49 @@
+name: Render Keepalive
+
+on:
+  schedule:
+    # UTC 06:00 ~ 14:50 = 北京时间 14:00 ~ 22:50，每 10 分钟触发一次
+    - cron: '*/10 6-14 * * *'
+  workflow_dispatch:
+
+jobs:
+  keepalive:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ping Render services by Beijing Time window
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          BJT_NOW=$(TZ='Asia/Shanghai' date '+%Y-%m-%d %H:%M:%S %Z')
+          HOUR=$((10#$(TZ='Asia/Shanghai' date +%H)))
+          echo "Current Beijing Time: ${BJT_NOW} (hour=${HOUR}, event=${EVENT_NAME})"
+
+          ping_service() {
+            local name="$1"
+            local url="$2"
+            echo "==> Pinging ${name}: ${url}"
+            local resp
+            resp=$(curl --silent --show-error --fail --max-time 75 --retry 2 --retry-delay 5 -w "\nHTTP_STATUS:%{http_code}" "${url}")
+            echo "${resp}"
+          }
+
+          TRIGGERED=0
+
+          # 北京时间 14:00 ~ 18:59（覆盖整个 14:00 ~ 19:00）保活私房小馆
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]] || (( HOUR >= 14 && HOUR <= 18 )); then
+            ping_service "home-kitchen" "https://home-kitchen-27ea.onrender.com/api/health"
+            TRIGGERED=1
+          fi
+
+          # 北京时间 17:00 ~ 22:59（覆盖整个 17:00 ~ 23:00）保活阿瓦隆
+          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]] || (( HOUR >= 17 && HOUR <= 22 )); then
+            ping_service "avalon-game" "https://avalon-game-0iix.onrender.com/api/health"
+            TRIGGERED=1
+          fi
+
+          if (( TRIGGERED == 0 )); then
+            echo "Outside scheduled Beijing Time keepalive windows; skipping."
+          fi
